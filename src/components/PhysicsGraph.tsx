@@ -421,6 +421,19 @@ function PhysicsGraphContent({
     structure.topics.flatMap((topic) => getTopicInsights(structure, topic))
       .map((insight) => [insight.id, graphNodeId('customInsight', insight.id)])
   ), [structure]);
+  const nodeParentTopicMap = useMemo(() => {
+    const map = new Map<string, string>();
+    structure.topics.forEach((topic) => {
+      const topicId = graphNodeId('topic', topic.id);
+      topic.subtopics.forEach((sub) => {
+        map.set(graphNodeId('subtopic', sub.id), topicId);
+      });
+      getTopicInsights(structure, topic).forEach((insight) => {
+        map.set(graphNodeId('customInsight', insight.id), topicId);
+      });
+    });
+    return map;
+  }, [structure]);
 
   // Build current graph: topics + insights + subtopics + all edge types
   const currentGraph = useMemo(() => {
@@ -662,17 +675,17 @@ function PhysicsGraphContent({
   }, [fitView, focusNodeId, flowNodeIds]);
 
   useEffect(() => {
-    const focusedNode = currentGraph.nodes.find((node) => node.id === focusNodeId);
-    if (!focusedNode?.parentTopicId) return;
-    const topicId = focusedNode.parentTopicId;
+    if (!focusNodeId) return;
+    const topicId = nodeParentTopicMap.get(focusNodeId);
+    if (!topicId) return;
     setCollapsedTopics((previous) => {
       if (!previous.has(topicId)) return previous;
       const next = new Set(previous);
       next.delete(topicId);
       return next;
     });
-    setExpandedTopics((previous) => new Set(previous).add(topicId));
-  }, [currentGraph.nodes, focusNodeId]);
+    setExpandedTopics((previous) => (previous.has(topicId) ? previous : new Set(previous).add(topicId)));
+  }, [focusNodeId, nodeParentTopicMap]);
 
   useEffect(() => {
     if (reheatRequest > 0) restartSimulation(1);

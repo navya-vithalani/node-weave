@@ -2453,6 +2453,54 @@
   color: var(--magenta);
 }
 
+.cat-chat__insight-pinned {
+  margin: 0.55rem 0 0;
+  color: var(--magenta);
+  font: 0.59rem var(--font-mono);
+}
+
+.cat-chat__demo-prompts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0 0.75rem 0.55rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+}
+
+.cat-chat__demo-prompts .terminal-label {
+  color: var(--muted);
+  font-size: 0.52rem;
+}
+
+.cat-chat__demo-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+
+.cat-chat__demo-chip {
+  padding: 0.25rem 0.42rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--bg-elev);
+  color: var(--text);
+  font: 0.58rem/1.3 var(--font-mono);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.cat-chat__demo-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-hover);
+}
+
+.cat-chat__demo-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .cat-chat__disclaimer,
 .cat-chat__unverified,
 .cat-chat__notice,

@@ -3,11 +3,13 @@ import type { ChatResponse, Chunk, ChunkStore, OriginalStructure } from '../type
 import { getTopicInsights } from '../lib/graphIds';
 import { embedText } from '../lib/embeddings';
 import { retrieveTopK } from '../lib/retrieval';
+import { DEMO_PROMPT_PRESETS, matchDemoPreset } from '../lib/demoChat';
 
 interface ChatPanelProps {
   structure: OriginalStructure;
   chunkStore: ChunkStore;
-  onAddInsight: (text: string, sourceIds: string[]) => void;
+  isDemo?: boolean;
+  onAddInsight: (text: string, sourceIds: string[]) => string | void;
   onSelectSource: (sourceId: string) => void;
 }
 
@@ -20,13 +22,14 @@ interface ChatMessage {
   asciiDrawing?: string | null;
   insightText?: string | null;
   insightHandled?: boolean;
+  insightStatus?: string;
   lookupMode?: boolean;
   showVerificationWarning?: boolean;
   warning?: string;
 }
 
 function tokenize(value: string): string[] {
-  return value.toLocaleLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+  return value.toLocaleLowerCase().match(/[a-z0-9]{2,}/g) ?? [];
 }
 
 function lexicalChunkSearch(query: string, chunks: Chunk[], limit = 5): Chunk[] {
@@ -47,43 +50,123 @@ function lexicalChunkSearch(query: string, chunks: Chunk[], limit = 5): Chunk[] 
 function buildRelevantJsonSlice(structure: OriginalStructure, query: string): string {
   const terms = new Set(tokenize(query));
   const rankedTopics = structure.topics.map((topic) => {
-    const topicText = `${topic.name} ${topic.summary}`;
+    const insights = getTopicInsights(structure, topic);
+    const topicText = `${topic.name} ${topic.summary} ${insights.map((i) => `${i.name} ${i.summary}`).join(' ')}`;
     const topicScore = tokenize(topicText).filter((term) => terms.has(term)).length;
     const rankedSubtopics = topic.subtopics.map((subtopic) => ({
       subtopic,
       score: tokenize(`${subtopic.name} ${subtopic.summary} ${subtopic.points.join(' ')}`)
         .filter((term) => terms.has(term)).length,
     })).sort((a, b) => b.score - a.score);
-    return { topic, topicScore, rankedSubtopics };
+    return { topic, topicScore, rankedSubtopics, insights };
   });
   const selectedTopics = rankedTopics
     .filter(({ topicScore, rankedSubtopics }) => topicScore > 0 || rankedSubtopics.some(({ score }) => score > 0))
     .sort((a, b) => b.topicScore + (b.rankedSubtopics[0]?.score ?? 0) - (a.topicScore + (a.rankedSubtopics[0]?.score ?? 0)))
     .slice(0, 3);
 
+  // Broad queries or follow-ups may not match 2+ char tokens; send a compact map overview so AI stays grounded.
+  if (selectedTopics.length === 0) {
+    const overviewTopics = structure.topics.slice(0, 12).map((topic) => ({
+      id: topic.id,
+      name: topic.name,
+      summary: topic.summary,
+      subtopics: topic.subtopics.map((subtopic) => ({
+        id: subtopic.id,
+        name: subtopic.name,
+        summary: subtopic.summary,
+        points: subtopic.points.slice(0, 3),
+      })),
+      customInsights: getTopicInsights(structure, topic),
+    }));
+    return JSON.stringify({
+      topics: overviewTopics,
+      connections: structure.connections,
+    });
+  }
+
   const includedNodeIds = new Set<string>();
-  const topics = selectedTopics.map(({ topic, topicScore, rankedSubtopics }) => {
+  const topics = selectedTopics.map(({ topic, topicScore, rankedSubtopics, insights }) => {
     includedNodeIds.add(topic.id);
     const selectedSubtopics = topicScore > 0
       ? topic.subtopics
       : rankedSubtopics.filter(({ score }) => score > 0).slice(0, 5).map(({ subtopic }) => subtopic);
     selectedSubtopics.forEach((subtopic) => includedNodeIds.add(subtopic.id));
-    const insights = getTopicInsights(structure, topic).filter((insight) =>
+    const relevantInsights = insights.filter((insight) =>
       insight.anchorTopicId === topic.id || includedNodeIds.has(insight.anchorTopicId)
     );
-    insights.forEach((insight) => includedNodeIds.add(insight.id));
-    return { ...topic, subtopics: selectedSubtopics, customInsights: insights };
+    relevantInsights.forEach((insight) => includedNodeIds.add(insight.id));
+    return { ...topic, subtopics: selectedSubtopics, customInsights: relevantInsights };
   });
 
   return JSON.stringify({
     topics,
-    customInsights: selectedTopics.flatMap(({ topic }) =>
-      getTopicInsights(structure, topic).filter((insight) => includedNodeIds.has(insight.id))
-    ),
     connections: structure.connections.filter((connection) =>
-      includedNodeIds.has(connection.source) && includedNodeIds.has(connection.target)
+      includedNodeIds.has(connection.source) || includedNodeIds.has(connection.target)
     ),
   });
+}
+
+function normalizeSourceIds(
+  rawIds: unknown,
+  structure: OriginalStructure,
+  chunkStore: ChunkStore,
+): { sourceIds: string[]; extraChunkIds: string[] } {
+  if (!Array.isArray(rawIds)) return { sourceIds: [], extraChunkIds: [] };
+
+  const validIds = new Set<string>();
+  const nameToId = new Map<string, string>();
+  for (const topic of structure.topics) {
+    validIds.add(topic.id);
+    nameToId.set(topic.name.toLocaleLowerCase(), topic.id);
+    for (const subtopic of topic.subtopics) {
+      validIds.add(subtopic.id);
+      nameToId.set(subtopic.name.toLocaleLowerCase(), subtopic.id);
+    }
+    for (const insight of getTopicInsights(structure, topic)) {
+      validIds.add(insight.id);
+      nameToId.set(insight.name.toLocaleLowerCase(), insight.id);
+    }
+  }
+  const validChunkIds = new Set(chunkStore.chunks.map((chunk) => chunk.id));
+
+  const sourceIds: string[] = [];
+  const extraChunkIds: string[] = [];
+  const seenSources = new Set<string>();
+  const seenChunks = new Set<string>();
+
+  for (const item of rawIds) {
+    if (typeof item !== 'string') continue;
+    const raw = item.trim();
+    if (!raw) continue;
+
+    let resolvedNodeId: string | undefined;
+    if (validIds.has(raw)) {
+      resolvedNodeId = raw;
+    } else {
+      const stripped = raw.replace(/^(?:topic|subtopic|customInsight):/, '');
+      const decoded = (() => {
+        try { return decodeURIComponent(stripped); } catch { return stripped; }
+      })();
+      if (validIds.has(decoded)) {
+        resolvedNodeId = decoded;
+      } else {
+        resolvedNodeId = nameToId.get(raw.toLocaleLowerCase());
+      }
+    }
+
+    if (resolvedNodeId) {
+      if (!seenSources.has(resolvedNodeId)) {
+        seenSources.add(resolvedNodeId);
+        sourceIds.push(resolvedNodeId);
+      }
+    } else if (validChunkIds.has(raw) && !seenChunks.has(raw)) {
+      seenChunks.add(raw);
+      extraChunkIds.push(raw);
+    }
+  }
+
+  return { sourceIds, extraChunkIds };
 }
 
 function findSourceLabel(structure: OriginalStructure, sourceId: string): string {
@@ -97,19 +180,82 @@ function findSourceLabel(structure: OriginalStructure, sourceId: string): string
   return sourceId;
 }
 
-function getLocalAnswer(query: string, chunks: Chunk[]): { answer: string; chunkIds: string[] } {
-  const matches = lexicalChunkSearch(query, chunks, 3);
-  if (!matches.length) {
+function getLocalAnswer(
+  query: string,
+  chunks: Chunk[],
+  structure: OriginalStructure,
+): { answer: string; chunkIds: string[]; sourceIds: string[] } {
+  const chunkMatches = lexicalChunkSearch(query, chunks, 3);
+  const terms = new Set(tokenize(query));
+
+  const mapMatches: Array<{ id: string; title: string; body: string; score: number }> = [];
+  if (terms.size > 0) {
+    for (const topic of structure.topics) {
+      const topicHaystack = `${topic.name} ${topic.summary}`.toLocaleLowerCase();
+      const topicScore = [...terms].reduce((sum, term) => sum + (topicHaystack.includes(term) ? 1 : 0), 0);
+      if (topicScore > 0) {
+        mapMatches.push({
+          id: topic.id,
+          title: topic.name,
+          body: topic.summary,
+          score: topicScore,
+        });
+      }
+      for (const subtopic of topic.subtopics) {
+        const subHaystack = `${subtopic.name} ${subtopic.summary} ${subtopic.points.join(' ')}`.toLocaleLowerCase();
+        const subScore = [...terms].reduce((sum, term) => sum + (subHaystack.includes(term) ? 1 : 0), 0);
+        if (subScore > 0) {
+          mapMatches.push({
+            id: subtopic.id,
+            title: subtopic.name,
+            body: `${subtopic.summary}${subtopic.points.length ? `\n• ${subtopic.points.slice(0, 3).join('\n• ')}` : ''}`,
+            score: subScore + 0.5,
+          });
+        }
+      }
+      for (const insight of getTopicInsights(structure, topic)) {
+        const insHaystack = `${insight.name} ${insight.summary}`.toLocaleLowerCase();
+        const insScore = [...terms].reduce((sum, term) => sum + (insHaystack.includes(term) ? 1 : 0), 0);
+        if (insScore > 0) {
+          mapMatches.push({
+            id: insight.id,
+            title: insight.name,
+            body: insight.summary,
+            score: insScore,
+          });
+        }
+      }
+    }
+  }
+
+  mapMatches.sort((a, b) => b.score - a.score);
+  const topMapMatches = mapMatches.slice(0, 3);
+  const sourceIds = topMapMatches.map((m) => m.id);
+
+  if (chunkMatches.length > 0) {
     return {
-      answer: "I couldn't reach the AI just now, and I couldn't find a close local match. Try another wording when the connection is back.",
-      chunkIds: [],
+      answer: `I couldn't reach the AI, so here's a local lookup from your source notes:\n\n${chunkMatches
+        .map((chunk) => chunk.text)
+        .join('\n\n---\n\n')}`,
+      chunkIds: chunkMatches.map((chunk) => chunk.id),
+      sourceIds,
     };
   }
+
+  if (topMapMatches.length > 0) {
+    return {
+      answer: `I couldn't reach the AI, so here's a local lookup from your knowledge map:\n\n${topMapMatches
+        .map((match) => `${match.title}\n${match.body}`)
+        .join('\n\n---\n\n')}`,
+      chunkIds: [],
+      sourceIds,
+    };
+  }
+
   return {
-    answer: `I couldn't reach the AI, so here's a local lookup rather than a generated answer:\n\n${matches
-      .map((chunk) => chunk.text)
-      .join('\n\n---\n\n')}`,
-    chunkIds: matches.map((chunk) => chunk.id),
+    answer: "I couldn't reach the AI just now, and I couldn't find a close local match. Try asking about one of the map topics or use a demo prompt below.",
+    chunkIds: [],
+    sourceIds: [],
   };
 }
 
@@ -117,9 +263,14 @@ function makeMessage(role: ChatMessage['role'], content: string, extra: Partial<
   return { id: crypto.randomUUID(), role, content, ...extra };
 }
 
-export default function ChatPanel({ structure, chunkStore, onAddInsight, onSelectSource }: ChatPanelProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    makeMessage('assistant', 'I’m Miso, your curious map-cat. Ask me about a chapter, follow a connection, or ask for a little diagram.'),
+export default function ChatPanel({ structure, chunkStore, isDemo, onAddInsight, onSelectSource }: ChatPanelProps) {
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [
+    makeMessage(
+      'assistant',
+      isDemo
+        ? 'I’m Miso, your curious map-cat. You’re in the interactive Magnetism demo—tap any preset prompt below (or type your own question) to test citation chips, ASCII diagrams, custom insights, and guardrails.'
+        : 'I’m Miso, your curious map-cat. Ask me about a chapter, follow a connection, or ask for a little diagram.'
+    ),
   ]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -137,9 +288,8 @@ export default function ChatPanel({ structure, chunkStore, onAddInsight, onSelec
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, sending]);
 
-  const sendMessage = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const query = input.trim();
+  const submitQuery = async (rawQuery: string) => {
+    const query = rawQuery.trim();
     if (!query || sending) return;
 
     const userMessage = makeMessage('user', query);
@@ -148,6 +298,27 @@ export default function ChatPanel({ structure, chunkStore, onAddInsight, onSelec
     setInput('');
     setError('');
     setSending(true);
+
+    // In Demo mode, handle curated showcase prompts reliably without requiring a live backend.
+    if (isDemo) {
+      const demoReply = matchDemoPreset(query);
+      if (demoReply) {
+        await new Promise((resolve) => window.setTimeout(resolve, 420));
+        const { sourceIds, extraChunkIds } = normalizeSourceIds(demoReply.sourceIds, structure, chunkStore);
+        const insightText = demoReply.isInsightWorthy !== false && typeof demoReply.insightText === 'string' && demoReply.insightText.trim()
+          ? demoReply.insightText.trim()
+          : null;
+        setMessages((previous) => [...previous, makeMessage('assistant', demoReply.answer, {
+          sourceIds,
+          chunkIds: extraChunkIds,
+          asciiDrawing: typeof demoReply.asciiDrawing === 'string' ? demoReply.asciiDrawing : null,
+          insightText,
+          showVerificationWarning: true,
+        })]);
+        setSending(false);
+        return;
+      }
+    }
 
     let retrievedChunks: Chunk[] = [];
     let retrievalWarning = '';
@@ -190,31 +361,52 @@ export default function ChatPanel({ structure, chunkStore, onAddInsight, onSelec
       if (typeof payload.answer !== 'string') {
         throw new Error('The chat service returned an invalid answer.');
       }
+      const { sourceIds, extraChunkIds } = normalizeSourceIds(payload.sourceIds, structure, chunkStore);
+      const insightText = payload.isInsightWorthy !== false && typeof payload.insightText === 'string' && payload.insightText.trim()
+        ? payload.insightText.trim()
+        : null;
       setMessages((previous) => [...previous, makeMessage('assistant', payload.answer!, {
-        sourceIds: Array.isArray(payload.sourceIds) ? payload.sourceIds.filter((id): id is string => typeof id === 'string') : [],
+        sourceIds,
+        chunkIds: extraChunkIds,
         asciiDrawing: typeof payload.asciiDrawing === 'string' ? payload.asciiDrawing : null,
-        insightText: typeof payload.insightText === 'string' ? payload.insightText : null,
+        insightText,
         showVerificationWarning: true,
         warning: retrievalWarning,
       })]);
     } catch (chatError) {
       const message = chatError instanceof Error ? chatError.message : 'The chat service is unavailable.';
-      setError(message);
-      const fallback = getLocalAnswer(query, retrievedChunks);
+      if (!isDemo) {
+        setError(message);
+      }
+      const fallback = getLocalAnswer(query, retrievedChunks, structure);
       setMessages((previous) => [...previous, makeMessage('assistant', fallback.answer, {
+        sourceIds: fallback.sourceIds,
         chunkIds: fallback.chunkIds,
         lookupMode: true,
-        warning: retrievalWarning,
+        warning: isDemo
+          ? 'Local demo lookup (live AI endpoint unavailable). Try the demo prompt buttons below for full structured responses.'
+          : retrievalWarning,
       })]);
     } finally {
       setSending(false);
     }
   };
 
+  const sendMessage = (event: React.FormEvent) => {
+    event.preventDefault();
+    void submitQuery(input);
+  };
+
   const handleInsight = (message: ChatMessage, accept: boolean) => {
-    if (accept && message.insightText) onAddInsight(message.insightText, message.sourceIds ?? []);
+    let statusLabel: string | undefined;
+    if (accept && message.insightText) {
+      const pinnedTo = onAddInsight(message.insightText, message.sourceIds ?? []);
+      statusLabel = pinnedTo ? `✦ Pinned to ${pinnedTo}` : '✦ Pinned to map';
+    }
     setMessages((previous) => previous.map((item) =>
-      item.id === message.id ? { ...item, insightHandled: true } : item
+      item.id === message.id
+        ? { ...item, insightHandled: true, insightStatus: statusLabel }
+        : item
     ));
   };
 
@@ -286,6 +478,9 @@ export default function ChatPanel({ structure, chunkStore, onAddInsight, onSelec
                   </div>
                 </div>
               )}
+              {message.insightStatus && (
+                <p className="cat-chat__insight-pinned">{message.insightStatus}</p>
+              )}
               {message.role === 'assistant' && !message.lookupMode && (
                 <>
                   {message.showVerificationWarning && (!message.sourceIds || message.sourceIds.length === 0) && (
@@ -308,7 +503,26 @@ export default function ChatPanel({ structure, chunkStore, onAddInsight, onSelec
       </div>
 
       {error && <div className="cat-chat__error" role="alert">The model didn’t answer: {error}</div>}
-      {chunkStore.chunks.length === 0 && (
+      {isDemo && (
+        <div className="cat-chat__demo-prompts" aria-label="Demo prompts">
+          <span className="terminal-label">DEMO PROMPTS</span>
+          <div className="cat-chat__demo-chips">
+            {DEMO_PROMPT_PRESETS.map((preset) => (
+              <button
+                type="button"
+                key={preset.id}
+                className="cat-chat__demo-chip"
+                disabled={sending}
+                onClick={() => void submitQuery(preset.prompt)}
+                title={preset.prompt}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {chunkStore.chunks.length === 0 && !isDemo && (
         <div className="cat-chat__memory-note">No source notes are bundled in this session. Miso can still use the knowledge map.</div>
       )}
       {chunkStore.chunks.length > 0 && !chunkStore.chunks.some((chunk) => chunk.embedding.length > 0) && (

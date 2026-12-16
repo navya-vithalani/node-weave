@@ -1,5 +1,39 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 
+function parseChatJsonSafe(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim()
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/i, '')
+    .trim()
+
+  for (const candidate of [trimmed, unfenced]) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>
+      }
+    } catch {
+      // Try extracting the outermost JSON object below
+    }
+  }
+
+  const start = unfenced.indexOf('{')
+  const end = unfenced.lastIndexOf('}')
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(unfenced.slice(start, end + 1))
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>
+      }
+    } catch {
+      return null
+    }
+  }
+
+  return null
+}
+
 // POST /api/chat — RAG-grounded chat call (TRD §4.2)
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
@@ -7,7 +41,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { query, retrievedChunks, relevantJsonSlice, chatHistory } = req.body
+    const { query, retrievedChunks, relevantJsonSlice, chatHistory } = req.body ?? {}
 
     if (!query || typeof query !== 'string' || !query.trim()) {
       return res.status(400).json({ error: 'query is required and must be a non-empty string' })
@@ -29,12 +63,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(500).json({ error: 'GEMINI_API_KEY not configured' })
     }
 
-    const systemPrompt = `Answer only using the provided source chunks and knowledge graph slice. If the question explicitly asks for a 'diagram' or 'drawing', or if the answer would be more complete with a visual, include ASCII-art instructions in the \`asciiDrawing\` field of your response. If the answer isn't present in either, respond with exactly: "This isn't covered in your uploaded material." Do not use outside knowledge, even if you know the answer. Prefer saying you don't know over inventing a plausible-sounding answer. If the source chunks contradict the knowledge graph slice on a specific point, note this as a correction candidate rather than silently picking one. Return ONLY valid JSON matching the given schema. No prose outside the JSON.
+    const systemPrompt = `Answer only using the provided source chunks and knowledge graph slice.
+- For "sourceIds", include the exact "id" values of the topics, subtopics, or customInsights from relevantJsonSlice that support your answer (for example "topic-1" or "subtopic-1-2"). Never invent IDs and do not put chunk IDs in "sourceIds".
+- Set "isInsightWorthy": true and provide a concise, high-value synthesis in "insightText" (1-2 sentences) whenever the user asks for an insight or your answer connects multiple ideas, reveals a non-obvious takeaway, or highlights a key principle worth pinning to the knowledge map. Otherwise set "isInsightWorthy": false and "insightText": null.
+- If the question asks for a diagram, drawing, visual, or schematic, or if a compact ASCII diagram makes the explanation clearer, include it in "asciiDrawing"; otherwise set "asciiDrawing": null.
+- If the answer isn't present in either the source chunks or the knowledge graph slice, respond with: "answer": "This isn't covered in your uploaded material.", "sourceIds": [], "isInsightWorthy": false, "insightText": null, "asciiDrawing": null, "correctionFlag": false.
+- Do not use outside knowledge, even if you know the answer. Prefer saying you don't know over inventing a plausible-sounding answer.
+- If the source chunks contradict the knowledge graph slice on a specific point, set "correctionFlag": true and populate "correction" rather than silently picking one.
+- Return ONLY valid JSON matching the given schema. No prose outside the JSON.
 
 Respond with a JSON object of this exact shape:
 {
   "answer": "string",
-  "sourceIds": ["topic/subtopic id(s)"],
+  "sourceIds": ["exact topic/subtopic/customInsight id(s) from relevantJsonSlice"],
   "isInsightWorthy": false,
   "insightText": null,
   "asciiDrawing": null,
@@ -107,9 +148,11 @@ Respond with a JSON object of this exact shape:
         if (groqRes.ok) {
           const groqData = await groqRes.json()
           const text = groqData?.choices?.[0]?.message?.content
-          if (text) {
-            const cleaned = text.replace(/^```(?:json)?\s*\n?|```$/g, '').trim()
-            return res.status(200).json(JSON.parse(cleaned))
+          if (typeof text === 'string' && text.trim()) {
+            const parsedGroq = parseChatJsonSafe(text)
+            if (parsedGroq) {
+              return res.status(200).json(parsedGroq)
+            }
           }
         }
       }
@@ -120,26 +163,13 @@ Respond with a JSON object of this exact shape:
     const geminiData = await geminiRes.json()
     const text = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text
 
-    if (!text) {
+    if (typeof text !== 'string' || !text.trim()) {
       return res.status(502).json({ error: 'Empty AI response' })
     }
 
-    const cleaned = text.replace(/^```(?:json)?\s*\n?|```$/g, '').trim()
-    let parsed
-    try {
-      parsed = JSON.parse(cleaned)
-    } catch {
-      // If direct parse fails, try extracting JSON from markdown fences
-      const extracted = cleaned
-        .replace(/^[\s\S]*?```(?:json)?\s*\n?/, '')
-        .replace(/\n?```[\s\S]*$/, '')
-        .replace(/^[^{]*/, '')
-        .replace(/[^}]*$/, '')
-        .trim()
-      if (!extracted) {
-        return res.status(502).json({ error: 'AI returned invalid JSON' })
-      }
-      parsed = JSON.parse(extracted)
+    const parsed = parseChatJsonSafe(text)
+    if (!parsed) {
+      return res.status(502).json({ error: 'AI returned invalid JSON' })
     }
 
     return res.status(200).json(parsed)

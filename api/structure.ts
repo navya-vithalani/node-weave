@@ -83,31 +83,28 @@ async function callGemini(
 }
 
 function parseJsonSafe(text: string): any {
-  console.log('Raw AI response:', text.slice(0, 500), '...')
+  const trimmed = text.trim()
+  console.log('Raw AI response:', trimmed.slice(0, 500), '...')
 
   // Try raw parse first
   try {
-    return JSON.parse(text)
-  } catch (e) {
-    // Fallback: strip markdown fences and any text outside the JSON block
-    const cleaned = text
-      .replace(/```(?:json)?\s*[\s\S]*?```/g, '') // remove markdown code blocks
-      .replace(/^[^{]*{\s*/g, '{') // remove anything before first {
-      .replace(/\s*}[^}]*$/g, '}') // remove anything after last }
+    return JSON.parse(trimmed)
+  } catch {
+    // Strip markdown code fence wrappers without deleting the JSON inside
+    const unfenced = trimmed
+      .replace(/^```(?:json)?\s*\n?/i, '')
+      .replace(/\n?```\s*$/i, '')
       .trim()
 
-    console.log('Cleaned response:', cleaned.slice(0, 500))
-
-    if (!cleaned) throw new Error('AI returned invalid JSON')
-
     try {
-      return JSON.parse(cleaned)
+      return JSON.parse(unfenced)
     } catch {
-      // Last resort: try to extract what looks like valid JSON
-      const match = cleaned.match(/\{[\s\S]*\}/)
-      if (match) {
-        console.log('Extracted JSON:', match[0].slice(0, 500))
-        return JSON.parse(match[0])
+      const start = unfenced.indexOf('{')
+      const end = unfenced.lastIndexOf('}')
+      if (start >= 0 && end > start) {
+        const extracted = unfenced.slice(start, end + 1)
+        console.log('Extracted JSON:', extracted.slice(0, 500))
+        return JSON.parse(extracted)
       }
       throw new Error('AI returned invalid JSON')
     }
@@ -160,7 +157,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     // Estimate total token count across all documents
-    const totalTokens = documents.reduce((sum, d) => sum + estimateTokens(d.text || ''), 0)
+    const totalTokens = (documents as Array<{ text?: string }>).reduce(
+      (sum: number, d: { text?: string }) => sum + estimateTokens(d.text || ''),
+      0,
+    )
 
     // Multi-call splitting rule (TRD §4.1):
     // If combined text exceeds ~150K tokens, split into sequential structuring calls

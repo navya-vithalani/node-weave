@@ -15,6 +15,7 @@ interface DashboardProps {
   structure: OriginalStructure;
   chunkStore: ChunkStore;
   customInsights?: CustomInsight[];
+  isDemo?: boolean;
 }
 
 function createWorkingCopy(structure: OriginalStructure, additionalInsights: CustomInsight[] = []): WorkingStructure {
@@ -169,33 +170,46 @@ export default function Dashboard(props: DashboardProps) {
       setShowSubtopics(true);
       setExpandedTopics((previous) => new Set(previous).add(node.parentTopicId!));
     }
+    if (viewMode === 'doc') setDocSearch(node.name);
     handleNodeDetail(node);
-  }, [handleNodeDetail, searchableNodes]);
+  }, [handleNodeDetail, searchableNodes, viewMode]);
 
-  const handleAddChatInsight = useCallback((text: string, sourceIds: string[]) => {
-    const sourceId = sourceIds.find((id) =>
-      workingStructure.topics.some((topic) =>
+  const handleAddChatInsight = useCallback((text: string, sourceIds: string[]): string | undefined => {
+    const resolveTopicId = (id: string): string | undefined => {
+      const directTopic = workingStructure.topics.find((topic) =>
         topic.id === id || topic.subtopics.some((subtopic) => subtopic.id === id)
-      )
-    );
-    const anchorTopicId = workingStructure.topics.find((topic) =>
-      topic.id === sourceId || topic.subtopics.some((subtopic) => subtopic.id === sourceId)
-    )?.id ?? workingStructure.topics[0]?.id;
-    if (!anchorTopicId) return;
+      );
+      if (directTopic) return directTopic.id;
+      const existingInsight = workingStructure.customInsights.find((insight) => insight.id === id);
+      if (!existingInsight) return undefined;
+      return workingStructure.topics.find((topic) =>
+        topic.id === existingInsight.anchorTopicId
+        || topic.subtopics.some((subtopic) => subtopic.id === existingInsight.anchorTopicId)
+      )?.id;
+    };
+
+    const resolvedTopicId = sourceIds
+      .map(resolveTopicId)
+      .find((id): id is string => Boolean(id)) ?? workingStructure.topics[0]?.id;
+    if (!resolvedTopicId) return undefined;
+    const anchorTopic = workingStructure.topics.find((topic) => topic.id === resolvedTopicId);
 
     const insight: CustomInsight = {
       id: crypto.randomUUID(),
       name: 'Insight from Miso',
       summary: text,
-      anchorTopicId,
+      anchorTopicId: resolvedTopicId,
       createdAt: new Date().toISOString(),
       modified: true,
     };
     updateWorkingCopy((previous) => ({ ...previous, customInsights: [...previous.customInsights, insight] }));
-    setExpandedTopics((previous) => new Set(previous).add(graphNodeId('topic', anchorTopicId)));
+    setExpandedTopics((previous) => new Set(previous).add(graphNodeId('topic', resolvedTopicId)));
+    setFocusNodeId(graphNodeId('customInsight', insight.id));
+    setFocusedBranchId('');
     setSidePanelOpen(true);
     setDetailNode(null);
     setNodeSelection(null);
+    return anchorTopic?.name;
   }, [updateWorkingCopy, workingStructure]);
 
   const handleNodeSelect = useCallback((node: GraphNode) => {
@@ -939,6 +953,7 @@ export default function Dashboard(props: DashboardProps) {
             <ChatPanel
               structure={workingStructure}
               chunkStore={props.chunkStore}
+              isDemo={props.isDemo}
               onAddInsight={handleAddChatInsight}
               onSelectSource={handleChatSourceSelect}
             />
@@ -1022,7 +1037,7 @@ export default function Dashboard(props: DashboardProps) {
                   {detailNode.summary && <p className="detail-panel__summary">{detailNode.summary}</p>}
                   {detailNode.points && detailNode.points.length > 0 && (
                     <ul className="detail-panel__points">
-                      {detailNode.points.map((point) => <li key={point}>{point}</li>)}
+                      {detailNode.points.map((point, index) => <li key={`${index}-${point}`}>{point}</li>)}
                     </ul>
                   )}
                 </div>

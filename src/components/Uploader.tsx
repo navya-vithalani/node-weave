@@ -155,7 +155,9 @@ export default function Uploader({ onContinue }: UploaderProps) {
 
   const handleRestoreSelect = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      await validateAndImport(e.target.files[0]);
+      for (const file of Array.from(e.target.files)) {
+        await validateAndImport(file);
+      }
       // Reset input for re-select
       if (restoreInputRef.current) {
         restoreInputRef.current.value = '';
@@ -178,9 +180,12 @@ export default function Uploader({ onContinue }: UploaderProps) {
     }
   }, [handleFilesSelected]);
 
-  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      handleFilesSelected(e.target.files);
+      await handleFilesSelected(e.target.files);
+      if (uploadInputRef.current) {
+        uploadInputRef.current.value = '';
+      }
     }
   }, [handleFilesSelected]);
 
@@ -396,11 +401,13 @@ export default function Uploader({ onContinue }: UploaderProps) {
             <div
               className="uploader__dropzone"
               onDragOver={handleDragOver}
-              onDrop={(e) => {
+              onDrop={async (e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 if (e.dataTransfer.files.length > 0) {
-                  validateAndImport(e.dataTransfer.files[0]);
+                  for (const file of Array.from(e.dataTransfer.files)) {
+                    await validateAndImport(file);
+                  }
                 }
               }}
               onClick={() => document.getElementById('uploader-restore-input')?.click()}

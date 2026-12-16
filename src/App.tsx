@@ -323,6 +323,7 @@ function App() {
           sessionName={resultStructure.sessionName}
           structure={resultStructure}
           chunkStore={resultChunkStore}
+          isDemo={Boolean(processingState?.isDemo)}
         />
       )}
     </div>

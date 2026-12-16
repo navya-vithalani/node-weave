@@ -178,7 +178,7 @@ function TreeCard({ data }: NodeProps<Node<TreeCardData>>) {
           {detail === 'description' ? (
             <p>{data.summary}</p>
           ) : (
-            <ul>{data.points.map((point) => <li key={point}>{point}</li>)}</ul>
+            <ul>{data.points.map((point, index) => <li key={`${index}-${point}`}>{point}</li>)}</ul>
           )}
         </div>
       )}
