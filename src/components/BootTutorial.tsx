@@ -180,16 +180,23 @@ export default function BootTutorial({
     return () => clearTimeout(t);
   }, []);
 
-  /* ── reveal → start typing ── */
+  /* ── reveal → start typing (or pop immediately on step 0) ── */
 
   useEffect(() => {
     if (animPhase !== "reveal") return;
     const t = setTimeout(() => {
       entryDone.current = true;
-      setAnimPhase("typing-title");
+      setBarInit(true);
+      if (step === 0) {
+        setTypedWords(STEPS[0].title.split(/\s+/).length);
+        setTypedContentLen(STEPS[0].content.length);
+        setAnimPhase("idle");
+      } else {
+        setAnimPhase("typing-title");
+      }
     }, 1000);
     return () => clearTimeout(t);
-  }, [animPhase]);
+  }, [animPhase, step]);
 
   /* ===========================================================
      TYPING — word-by-word (title) + character-by-character (content)
@@ -223,11 +230,17 @@ export default function BootTutorial({
   }, [animPhase, typedContentLen, current.content]);
 
   /* ===========================================================
-     STEP CHANGE — restart typing only
+     STEP CHANGE — pop immediately on step 0, type on steps 1..4
      =========================================================== */
 
   useEffect(() => {
     if (!entryDone.current) return;
+    if (step === 0) {
+      setTypedWords(STEPS[0].title.split(/\s+/).length);
+      setTypedContentLen(STEPS[0].content.length);
+      setAnimPhase("idle");
+      return;
+    }
     setAnimPhase("typing-title");
     setTypedWords(0);
     setTypedContentLen(0);
@@ -331,7 +344,7 @@ export default function BootTutorial({
 
         {/* ---------------- CONTENT ---------------- */}
         <div className="boot-modal__content">
-          <div>
+          <div className={step === 0 && revealReady ? "boot-welcome-pulsate" : undefined}>
             <h2
               style={{
                 fontFamily: "var(--font-heading)",
@@ -341,10 +354,10 @@ export default function BootTutorial({
                 minHeight: "2.4rem",
               }}
             >
-              {titleWords.slice(0, typedWords).map((word, i) => (
+              {(step === 0 ? titleWords : titleWords.slice(0, typedWords)).map((word, i) => (
                 <span key={i} className="title-word title-word--visible">{word}</span>
               ))}
-              {animPhase === "typing-title" && <span className="typing-cursor" />}
+              {step !== 0 && animPhase === "typing-title" && <span className="typing-cursor" />}
             </h2>
 
             <p
@@ -353,8 +366,8 @@ export default function BootTutorial({
                 ...(step === 0 && contentVisible ? { color: "var(--accent)", fontStyle: "italic", textAlign: "center", fontFamily: "var(--font-friendly)" } : {}),
               }}
             >
-              {contentVisible && current.content.slice(0, typedContentLen)}
-              {(animPhase === "typing-content" || animPhase === "idle") && (
+              {step === 0 ? (revealReady ? current.content : "") : (contentVisible && current.content.slice(0, typedContentLen))}
+              {step !== 0 && (animPhase === "typing-content" || animPhase === "idle") && (
                 <span className="typing-cursor" />
               )}
             </p>

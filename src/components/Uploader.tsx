@@ -480,7 +480,7 @@ export default function Uploader({ onContinue }: UploaderProps) {
         )}
 
         {/* ---- Actions ---- */}
-        <div className="uploader__actions">
+        <div className="uploader__actions uploader__actions--stacked">
           <button
             className="uploader__btn uploader__btn--continue"
             disabled={!canContinue}
@@ -490,10 +490,11 @@ export default function Uploader({ onContinue }: UploaderProps) {
             <span className="uploader__btn-arrow">→</span>
           </button>
           <button
-            className="uploader__btn uploader__btn--test"
+            type="button"
+            className="uploader__demo-link"
             onClick={() => {
               onContinue({
-                sessionName: sessionName || 'Magnetism Insights Demo',
+                sessionName: sessionName || 'Magnetism',
                 files: [],
                 importedSessions: [],
                 isTest: true

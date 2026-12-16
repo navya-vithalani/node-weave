@@ -2,12 +2,14 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ReactFlow,
   Background,
+  ControlButton,
   Controls,
   MiniMap,
   Node,
   Edge,
   NodeProps,
   ReactFlowProvider,
+  useNodesInitialized,
   useReactFlow,
   useUpdateNodeInternals,
   Handle,
@@ -28,16 +30,32 @@ const NODE_RADIUS = {
 } as const;
 
 const HANDLE_POINT_COUNT = 24;
-const SUBTOPIC_LINK_DISTANCE = 110;
 
-// Force configuration
-const FORCE_CONFIG = {
-  linkStrength: 0.3,
-  manyBodyStrength: -150,
-  collidePadding: 4,
-  centerStrength: 0.05,
-  alphaDecay: 0.08,
-};
+// Force configuration (spread-out default vs condensed)
+const FORCE_PRESETS = {
+  spread: {
+    subtopicDistance: 165,
+    insightDistance: 145,
+    connectionDistance: 245,
+    linkStrength: 0.24,
+    manyBodyStrength: -420,
+    subtopicCharge: -120,
+    collidePadding: 18,
+    centerStrength: 0.025,
+    alphaDecay: 0.055,
+  },
+  condensed: {
+    subtopicDistance: 95,
+    insightDistance: 85,
+    connectionDistance: 125,
+    linkStrength: 0.34,
+    manyBodyStrength: -140,
+    subtopicCharge: -32,
+    collidePadding: 4,
+    centerStrength: 0.065,
+    alphaDecay: 0.08,
+  },
+} as const;
 
 interface PhysicsGraphProps {
   structure: OriginalStructure;
@@ -50,6 +68,7 @@ interface PhysicsGraphProps {
   physicsPaused: boolean;
   reheatRequest: number;
   nodeScale: number;
+  condensed: boolean;
   editMode: boolean;
   onNodeSelect: (node: GraphNode) => void;
   onConnectionSelect: (connectionId: string) => void;
@@ -214,7 +233,8 @@ function useForceSimulation(
   width: number,
   height: number,
   nodeScale: number,
-  physicsPaused: boolean
+  physicsPaused: boolean,
+  condensed: boolean
 ) {
   const [simulationNodes, setSimulationNodes] = useState<SimulationNode[]>([]);
   const [simulationEdges, setSimulationEdges] = useState<SimulationLink[]>([]);
@@ -230,26 +250,48 @@ function useForceSimulation(
       return;
     }
 
+    const forceConfig = condensed ? FORCE_PRESETS.condensed : FORCE_PRESETS.spread;
     setSimulationSettled(false);
-    // Initialize positions at center with slight random spread
+    // Seed unpositioned topics across a comfortable initial ring so the graph opens spread out
     const centerX = width / 2;
     const centerY = height / 2;
+    const topicNodes = nodes.filter((node) => node.type === 'topic');
+    const initialTopicRadius = condensed ? 110 : Math.max(220, Math.min(width, height) * 0.42);
+    const topicIndexById = new Map(topicNodes.map((topic, index) => [topic.id, index]));
+
     const initializedNodes: SimulationNode[] = nodes.map((node) => {
       const previousPosition = positionsRef.current.get(node.id);
       const parentPosition = node.parentTopicId
         ? positionsRef.current.get(node.parentTopicId)
         : undefined;
-      const seedPosition = previousPosition ?? parentPosition;
+      let seedPosition: { x: number; y: number } | undefined = previousPosition ?? parentPosition;
 
+      if (!seedPosition && node.type === 'topic') {
+        const index = topicIndexById.get(node.id) ?? 0;
+        const angle = (index / Math.max(1, topicNodes.length)) * Math.PI * 2 - Math.PI / 2;
+        seedPosition = {
+          x: centerX + Math.cos(angle) * initialTopicRadius,
+          y: centerY + Math.sin(angle) * initialTopicRadius,
+        };
+      } else if (!seedPosition && node.parentTopicId) {
+        const parentIndex = topicIndexById.get(node.parentTopicId) ?? 0;
+        const angle = (parentIndex / Math.max(1, topicNodes.length)) * Math.PI * 2 - Math.PI / 2;
+        seedPosition = {
+          x: centerX + Math.cos(angle) * initialTopicRadius,
+          y: centerY + Math.sin(angle) * initialTopicRadius,
+        };
+      }
+
+      const jitter = condensed ? 24 : 56;
       return {
         ...node,
         nodeType: node.type,
         x: seedPosition
-          ? seedPosition.x + (previousPosition ? 0 : (Math.random() - 0.5) * 24)
-          : centerX + (Math.random() - 0.5) * 100,
+          ? seedPosition.x + (previousPosition ? 0 : (Math.random() - 0.5) * jitter)
+          : centerX + (Math.random() - 0.5) * 180,
         y: seedPosition
-          ? seedPosition.y + (previousPosition ? 0 : (Math.random() - 0.5) * 24)
-          : centerY + (Math.random() - 0.5) * 100,
+          ? seedPosition.y + (previousPosition ? 0 : (Math.random() - 0.5) * jitter)
+          : centerY + (Math.random() - 0.5) * 180,
         vx: previousPosition?.vx ?? 0,
         vy: previousPosition?.vy ?? 0,
       };
@@ -257,20 +299,24 @@ function useForceSimulation(
 
     // Create d3-force simulation
     const simulation = d3Force.forceSimulation<SimulationNode>(initializedNodes)
-      .alphaDecay(FORCE_CONFIG.alphaDecay)
+      .alphaDecay(forceConfig.alphaDecay)
       .force('link', d3Force.forceLink<SimulationNode, SimulationLink>()
         .id((d) => d.id)
-        .distance((link) => link.type === 'hierarchical' ? SUBTOPIC_LINK_DISTANCE : 130)
-        .strength((link) => link.type === 'hierarchical' ? 1 : FORCE_CONFIG.linkStrength))
+        .distance((link) => {
+          if (link.type === 'hierarchical') return forceConfig.subtopicDistance;
+          if (link.type === 'insight') return forceConfig.insightDistance;
+          return forceConfig.connectionDistance;
+        })
+        .strength((link) => link.type === 'hierarchical' ? 0.9 : forceConfig.linkStrength))
       .force('charge', d3Force.forceManyBody<SimulationNode>()
-        .strength((node) => node.nodeType === 'subtopic' ? -35 : FORCE_CONFIG.manyBodyStrength))
+        .strength((node) => node.nodeType === 'subtopic' ? forceConfig.subtopicCharge : forceConfig.manyBodyStrength))
       .force('collide', d3Force.forceCollide<SimulationNode>()
         .radius((d) => {
           const r = getNodeRadius(d.nodeType, nodeScale);
-          return r + FORCE_CONFIG.collidePadding;
+          return r + forceConfig.collidePadding;
         }))
       .force('center', d3Force.forceCenter(width / 2, height / 2)
-        .strength(FORCE_CONFIG.centerStrength));
+        .strength(forceConfig.centerStrength));
 
     // Set up link force with edges
     // d3-force mutates endpoints into node references, so keep graph data pristine.
@@ -296,7 +342,7 @@ function useForceSimulation(
       simulation.stop();
       simulationRef.current = null;
     };
-  }, [nodes, edges, width, height, nodeScale]);
+  }, [nodes, edges, width, height, nodeScale, condensed]);
 
   useEffect(() => {
     const simulation = simulationRef.current;
@@ -344,8 +390,10 @@ function PhysicsGraphContent({
   physicsPaused,
   reheatRequest,
   nodeScale,
+  condensed,
 }: PhysicsGraphProps) {
-  const { fitView } = useReactFlow();
+  const { fitView, setCenter } = useReactFlow();
+  const nodesInitialized = useNodesInitialized();
   const updateNodeInternals = useUpdateNodeInternals();
   const containerRef = useRef<HTMLDivElement>(null);
   const hasInitialFitRef = useRef(false);
@@ -534,7 +582,8 @@ function PhysicsGraphContent({
     dimensions.width,
     dimensions.height,
     nodeScale,
-    physicsPaused
+    physicsPaused,
+    condensed
   );
 
   // Update dimensions on resize
@@ -654,19 +703,67 @@ function PhysicsGraphContent({
     return () => window.cancelAnimationFrame(frame);
   }, [flowNodeIds, nodeScale, updateNodeInternals]);
 
+  const graphBounds = useMemo(() => {
+    if (simulationNodes.length === 0) return null;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+
+    for (const node of simulationNodes) {
+      const r = getNodeRadius(node.nodeType, nodeScale);
+      const x = node.x ?? dimensions.width / 2;
+      const y = node.y ?? dimensions.height / 2;
+      minX = Math.min(minX, x - r);
+      minY = Math.min(minY, y - r);
+      maxX = Math.max(maxX, x + r);
+      maxY = Math.max(maxY, y + r);
+    }
+
+    const spanX = Math.max(200, maxX - minX);
+    const spanY = Math.max(200, maxY - minY);
+    const fitZoom = Math.min(
+      (dimensions.width * 0.78) / spanX,
+      (dimensions.height * 0.78) / spanY
+    );
+    const maxZoomOut = Math.max(0.1, Math.min(0.3, fitZoom * 0.9));
+
+    return {
+      centerX: (minX + maxX) / 2,
+      centerY: (minY + maxY) / 2,
+      maxZoomOut,
+    };
+  }, [dimensions.height, dimensions.width, nodeScale, simulationNodes]);
+
+  const effectiveMinZoom = graphBounds?.maxZoomOut ?? 0.3;
+
   useEffect(() => {
-    if (!simulationSettled || flowNodes.length === 0 || hasInitialFitRef.current) return;
+    hasInitialFitRef.current = false;
+  }, [condensed, structure]);
+
+  useEffect(() => {
+    if (!nodesInitialized || !graphBounds || hasInitialFitRef.current) return;
 
     const frame = window.requestAnimationFrame(() => {
-      void fitView({ padding: 0.2, duration: 300 });
-      hasInitialFitRef.current = true;
+      void setCenter(graphBounds.centerX, graphBounds.centerY, {
+        zoom: graphBounds.maxZoomOut,
+        duration: simulationSettled ? 250 : 0,
+      });
+      if (simulationSettled) hasInitialFitRef.current = true;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [fitView, flowNodes.length, simulationSettled]);
+  }, [graphBounds, nodesInitialized, setCenter, simulationSettled]);
 
   useEffect(() => {
-    if (fitRequest > 0) void fitView({ padding: 0.2, duration: 300 });
-  }, [fitRequest, fitView]);
+    if (fitRequest > 0 && graphBounds) {
+      void setCenter(graphBounds.centerX, graphBounds.centerY, {
+        zoom: graphBounds.maxZoomOut,
+        duration: 300,
+      });
+    } else if (fitRequest > 0) {
+      void fitView({ padding: 0.25, minZoom: effectiveMinZoom, duration: 300 });
+    }
+  }, [effectiveMinZoom, fitRequest, fitView, graphBounds, setCenter]);
 
   useEffect(() => {
     if (focusNodeId && flowNodeIds.split('|').includes(focusNodeId)) {
@@ -780,6 +877,17 @@ function PhysicsGraphContent({
     });
   }, []);
 
+  const handleMaxZoomOutAndCenter = useCallback(() => {
+    if (graphBounds) {
+      void setCenter(graphBounds.centerX, graphBounds.centerY, {
+        zoom: graphBounds.maxZoomOut,
+        duration: 280,
+      });
+    } else {
+      void fitView({ padding: 0.25, minZoom: effectiveMinZoom, duration: 280 });
+    }
+  }, [effectiveMinZoom, fitView, graphBounds, setCenter]);
+
   return (
     <div className="dashboard-flow" ref={containerRef}>
       {edgeTooltip && (
@@ -802,10 +910,33 @@ function PhysicsGraphContent({
         onEdgeMouseEnter={handleEdgeMouseEnter}
         onEdgeMouseLeave={() => setEdgeTooltip(null)}
         nodesDraggable={editMode}
+        minZoom={effectiveMinZoom}
+        maxZoom={2}
         className="dashboard-flow__graph"
       >
         <Background color="var(--border-soft)" variant={BackgroundVariant.Dots} gap={40} size={1} />
-        <Controls className="dashboard-flow__controls" />
+        <Controls className="dashboard-flow__controls">
+          <ControlButton
+            onClick={handleMaxZoomOutAndCenter}
+            title="Max zoom out & center"
+            aria-label="Max zoom out and center graph"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              className="controls-stroke-icon"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="2.2" />
+              <path d="M5.5 5.5 2.5 2.5M2.5 2.5v2.6M2.5 2.5h2.6" />
+              <path d="M10.5 5.5 13.5 2.5M13.5 2.5v2.6M13.5 2.5h-2.6" />
+              <path d="M5.5 10.5 2.5 13.5M2.5 13.5v-2.6M2.5 13.5h2.6" />
+              <path d="M10.5 10.5 13.5 13.5M13.5 13.5v-2.6M13.5 13.5h-2.6" />
+            </svg>
+          </ControlButton>
+        </Controls>
         <MiniMap
           className="dashboard-flow__minimap"
           nodeColor={(node) => {

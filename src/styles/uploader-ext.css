@@ -308,17 +308,28 @@
 	color:var(--danger);
 }
 
-/* ---------- test button (dev only) ---------- */
+/* ---------- actions stacked + try demo link ---------- */
 
-.uploader__btn--test{
-	background:rgba(var(--accent-r), var(--accent-g), var(--accent-b),.08);
-	border:1px dashed rgba(var(--accent-r), var(--accent-g), var(--accent-b),.3);
-	color:var(--muted);
-	font-size:.8rem;
+.uploader__actions--stacked{
+	flex-direction:column;
+	align-items:flex-end;
+	gap:10px;
 }
 
-.uploader__btn--test:hover{
-	border-style:solid;
+.uploader__demo-link{
+	background:none;
+	border:none;
+	padding:0;
+	color:var(--muted);
+	font-family:var(--font-mono);
+	font-size:.74rem;
+	text-decoration:underline;
+	text-underline-offset:3px;
+	cursor:pointer;
+	transition:color .2s;
+}
+
+.uploader__demo-link:hover{
 	color:var(--accent);
 }
 

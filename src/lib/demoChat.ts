@@ -1,9 +1,11 @@
-import type { ChatResponse } from '../types/schema';
+import type { ChatResponse, IntentTag } from '../types/schema';
 
 export interface DemoPromptPreset {
   id: string;
   label: string;
+  intent: IntentTag;
   prompt: string;
+  expectedOutput: string;
   response: ChatResponse;
 }
 
@@ -17,8 +19,10 @@ const EMPTY_CORRECTION: ChatResponse['correction'] = {
 export const DEMO_PROMPT_PRESETS: DemoPromptPreset[] = [
   {
     id: 'demo-lorentz-cyclotron',
-    label: '✦ Insight: Lorentz → Cyclotron',
+    label: 'Lorentz → Cyclotron',
+    intent: 'doubt',
     prompt: 'How does the Lorentz force create circular motion and why is cyclotron frequency independent of speed?',
+    expectedOutput: 'Grounded explanation · 3 clickable citation chips · Pin-to-map insight',
     response: {
       answer:
         'When a charged particle moves perpendicular to a uniform magnetic field B, the magnetic Lorentz force F = q(v × B) always acts perpendicular to velocity v. Because F ⟂ v, it does zero work (W = 0), keeping speed and kinetic energy constant while supplying the centripetal force qvB = mv²/r.\n\nThis gives an orbit radius r = mv/(qB). Faster particles travel in proportionally larger circles, so the revolution period T = 2πm/(qB) and cyclotron frequency ν = qB/(2πm) stay completely independent of particle speed, radius, and kinetic energy.',
@@ -33,8 +37,10 @@ export const DEMO_PROMPT_PRESETS: DemoPromptPreset[] = [
   },
   {
     id: 'demo-galvanometer-diagram',
-    label: '▤ Diagram + Insight: Galvanometer',
+    label: 'Galvanometer Schematic',
+    intent: 'other',
     prompt: 'Draw a diagram of how a moving coil galvanometer works and converts to an ammeter or voltmeter.',
+    expectedOutput: 'Explanation · 3 citation chips · ASCII diagram · Pin-to-map insight',
     response: {
       answer:
         'A moving coil galvanometer places a current-carrying coil inside a radial magnetic field created by shaped pole pieces and a soft iron core. Because the field stays radial, sin θ = 1 at every angle, producing magnetic torque τ_mag = N I A B balanced by a spring counter-torque k φ—giving linear deflection φ = (N A B / k) I.\n\nTo convert the galvanometer into an ammeter, connect a low-resistance shunt r_s in parallel so most current bypasses the coil. To convert it into a voltmeter, connect a high resistance R in series to limit current and minimize circuit loading.',
@@ -62,8 +68,10 @@ export const DEMO_PROMPT_PRESETS: DemoPromptPreset[] = [
   },
   {
     id: 'demo-parallel-ampere',
-    label: '↗ Connect: Parallel wires & Ampere',
+    label: 'Parallel Wires & Ampere',
+    intent: 'connect',
     prompt: 'How do parallel current-carrying wires connect to Lorentz force and define the SI Ampere?',
+    expectedOutput: 'Cross-topic synthesis · 4 citation chips · Pin-to-map insight',
     response: {
       answer:
         'A straight wire carrying steady current I_a produces a concentric magnetic field B_a = μ0 I_a / (2π d) at distance d. A second parallel wire of length L carrying I_b experiences the macroscopic Lorentz force F_ba = I_b L B_a = (μ0 I_a I_b L)/(2π d), with equal and opposite reaction F_ba = -F_ab.\n\nSame-direction parallel currents attract while antiparallel currents repel. Setting I_a = I_b = 1 A separated by 1 m in vacuum produces exactly 2 × 10^-7 N/m—which serves as the formal SI definition of the Ampere (and via 1 C = 1 A·s, the Coulomb).',
@@ -78,8 +86,10 @@ export const DEMO_PROMPT_PRESETS: DemoPromptPreset[] = [
   },
   {
     id: 'demo-guardrail-quantum',
-    label: '⚠ Guardrail: Off-topic check',
+    label: 'Off-Topic Guardrail',
+    intent: 'doubt',
     prompt: 'What does this map say about quantum entanglement?',
+    expectedOutput: 'Strict refusal ("This isn’t covered...") · Unverified notice',
     response: {
       answer: "This isn't covered in your uploaded material.",
       sourceIds: [],

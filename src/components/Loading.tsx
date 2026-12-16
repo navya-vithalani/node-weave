@@ -20,10 +20,10 @@ const CAT_FRAMES = [
 ];
 
 const DEMO_STEPS = [
-  'Opening the local sample map',
-  'Reading the saved map structure',
+  'Initializing knowledge workspace',
+  'Reading the map structure',
   'Loading topics and connections',
-  'Checking the map before handoff',
+  'Checking connections before handoff',
 ];
 
 const COMPLETION_LINE = 'Mapping complete. Your knowledge map is ready.';
@@ -105,7 +105,7 @@ export default function Loading({
       let text: string;
       let isAside = false;
       if (lineCount === 0) {
-        text = `nodeweave init --${isDemo ? 'preview' : 'session'}`;
+        text = 'nodeweave init --session';
       } else if (isDemo && taskIndex < DEMO_STEPS.length && lineCount % 3 !== 2) {
         text = DEMO_STEPS[taskIndex];
         taskIndex += 1;
@@ -203,7 +203,7 @@ export default function Loading({
 
         <div className="loading__terminal-body">
           <div className="loading__terminal-heading">
-            <p className="loading__eyebrow">KNOWLEDGE MAP INITIALIZER <span>{isDemo ? '· LOCAL PREVIEW' : '· LIVE SESSION'}</span></p>
+            <p className="loading__eyebrow">KNOWLEDGE MAP INITIALIZER <span>· LIVE SESSION</span></p>
             <h1>{hasError ? 'PROCESS INTERRUPTED' : showCompletion ? 'MAP READY' : 'PREPARING YOUR MAP'}</h1>
             <p className="loading__session"><span>SESSION</span> {sessionName}</p>
           </div>
@@ -226,9 +226,8 @@ export default function Loading({
               )}
               {hasError && <p className="loading__console-error">&gt;&gt; {error || 'This is taking longer than expected.'}</p>}
             </div>
-            {isDemo && <p className="loading__console-note">local preview · sample data · no AI request</p>}
             <div className="loading__console-rule" />
-            <p className="loading__console-footer"><span>NODEWEAVE</span><span>{hasError ? 'NEEDS ATTENTION' : showCompletion ? 'READY TO EXPLORE' : isDemo ? 'PREVIEW MODE' : 'WORKING…'}</span></p>
+            <p className="loading__console-footer"><span>NODEWEAVE</span><span>{hasError ? 'NEEDS ATTENTION' : showCompletion ? 'READY TO EXPLORE' : 'WORKING…'}</span></p>
           </div>
 
         {hasError && (

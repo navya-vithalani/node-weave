@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import type { ChunkStore, Connection, CustomInsight, OriginalStructure, WorkingStructure } from '../types/schema';
+import type { ChunkStore, Connection, CustomInsight, Exchange, OriginalStructure, WorkingStructure } from '../types/schema';
 import PhysicsGraph, { type GraphNode } from './PhysicsGraph';
 import TreeView, { type TreeLayout } from './TreeView';
 import DocView from './DocView';
@@ -16,6 +16,11 @@ interface DashboardProps {
   chunkStore: ChunkStore;
   customInsights?: CustomInsight[];
   isDemo?: boolean;
+  initialWorkingStructure?: WorkingStructure;
+  initialExchanges?: Exchange[];
+  initialActiveExchangeId?: string | null;
+  onWorkspaceChange?: (workingStructure: WorkingStructure, exchanges: Exchange[], activeExchangeId: string | null) => void;
+  onNewSession?: () => void;
 }
 
 function createWorkingCopy(structure: OriginalStructure, additionalInsights: CustomInsight[] = []): WorkingStructure {
@@ -80,8 +85,10 @@ function getSearchableNodes(structure: OriginalStructure): GraphNode[] {
 
 export default function Dashboard(props: DashboardProps) {
   const [workingStructure, setWorkingStructure] = useState<WorkingStructure>(
-    () => createWorkingCopy(props.structure, props.customInsights)
+    () => props.initialWorkingStructure ?? createWorkingCopy(props.structure, props.customInsights)
   );
+  const [exchanges, setExchanges] = useState<Exchange[]>(() => props.initialExchanges ?? []);
+  const [activeExchangeId, setActiveExchangeId] = useState<string | null>(() => props.initialActiveExchangeId ?? null);
   const [viewMode, setViewMode] = useState<ViewMode>('graph');
   const [editMode, setEditMode] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -100,8 +107,9 @@ export default function Dashboard(props: DashboardProps) {
   const [physicsPaused, setPhysicsPaused] = useState(false);
   const [reheatRequest, setReheatRequest] = useState(0);
   const [nodeScale, setNodeScale] = useState(1);
+  const [graphCondensed, setGraphCondensed] = useState(false);
   const [fitRequest, setFitRequest] = useState(0);
-  const [treeLayout, setTreeLayout] = useState<TreeLayout>('left-right');
+  const [treeLayout, setTreeLayout] = useState<TreeLayout>('radial');
   const [expandedTopics, setExpandedTopics] = useState(
     () => new Set(props.structure.topics.map((topic) => graphNodeId('topic', topic.id)))
   );
@@ -125,7 +133,7 @@ export default function Dashboard(props: DashboardProps) {
   }, [nodeSearch, searchableNodes]);
 
   useEffect(() => {
-    setWorkingStructure(createWorkingCopy(props.structure, props.customInsights));
+    setWorkingStructure(props.initialWorkingStructure ?? createWorkingCopy(props.structure, props.customInsights));
     setExpandedTopics(new Set(props.structure.topics.map((topic) => graphNodeId('topic', topic.id))));
     setFocusNodeId(null);
     setFocusedBranchId('');
@@ -133,11 +141,15 @@ export default function Dashboard(props: DashboardProps) {
     setDocSearch('');
     setNodeSelection(null);
     setSelectedConnectionId(null);
-  }, [props.customInsights, props.structure]);
+  }, [props.customInsights, props.initialWorkingStructure, props.structure]);
 
   useEffect(() => {
     applyTheme(accentTheme);
   }, [accentTheme]);
+
+  useEffect(() => {
+    props.onWorkspaceChange?.(workingStructure, exchanges, activeExchangeId);
+  }, [activeExchangeId, exchanges, props.onWorkspaceChange, workingStructure]);
 
   const updateWorkingCopy = useCallback((update: (previous: WorkingStructure) => WorkingStructure) => {
     setWorkingStructure((previous) => ({ ...update(previous), modified: true }));
@@ -632,13 +644,23 @@ export default function Dashboard(props: DashboardProps) {
           <h1 className="dashboard__title">{props.sessionName}</h1>
         </div>
         <div className="dashboard__header-center">
+          {props.onNewSession && (
+            <button
+              type="button"
+              className="dashboard__edit-btn"
+              onClick={props.onNewSession}
+              title="Leave current workspace and start or restore another map"
+            >
+              New Map
+            </button>
+          )}
           <button
             type="button"
             className={`dashboard__mode-btn dashboard__chat-toggle ${sidePanelOpen ? 'dashboard__mode-btn--active' : ''}`}
             onClick={handleChatToggle}
             aria-pressed={sidePanelOpen && !detailNode && !nodeSelection && !selectedConnectionId}
           >
-            Chat
+            Miso
           </button>
           <label className="dashboard__theme-picker">
             <span className="sr-only">Accent color</span>
@@ -782,6 +804,10 @@ export default function Dashboard(props: DashboardProps) {
                     <input type="checkbox" checked={dimUnrelated} onChange={(event) => setDimUnrelated(event.target.checked)} />
                     <span>Focus node; dim unrelated</span>
                   </label>
+                  <label className="controls-panel__check">
+                    <input type="checkbox" checked={graphCondensed} onChange={(event) => setGraphCondensed(event.target.checked)} />
+                    <span>Condense graph</span>
+                  </label>
                   <div className="controls-panel__button-row">
                     <button type="button" className="controls-panel__button" onClick={() => setPhysicsPaused((paused) => !paused)}>
                       {physicsPaused ? 'Resume physics' : 'Pause physics'}
@@ -911,6 +937,7 @@ export default function Dashboard(props: DashboardProps) {
               physicsPaused={physicsPaused}
               reheatRequest={reheatRequest}
               nodeScale={nodeScale}
+              condensed={graphCondensed}
             />
           )}
           {viewMode === 'tree' && (
@@ -954,6 +981,10 @@ export default function Dashboard(props: DashboardProps) {
               structure={workingStructure}
               chunkStore={props.chunkStore}
               isDemo={props.isDemo}
+              exchanges={exchanges}
+              activeExchangeId={activeExchangeId}
+              onExchangesChange={setExchanges}
+              onActiveExchangeChange={setActiveExchangeId}
               onAddInsight={handleAddChatInsight}
               onSelectSource={handleChatSourceSelect}
             />

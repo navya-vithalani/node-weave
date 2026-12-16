@@ -3,9 +3,10 @@ import BootTutorial from './components/BootTutorial';
 import Uploader from './components/Uploader';
 import Loading, { DEMO_LOADING_DURATION_MS } from './components/Loading';
 import Dashboard from './components/Dashboard';
-import type { Chunk, ChunkStore, OriginalStructure, SessionImport } from './types/schema';
+import type { Chunk, ChunkStore, Exchange, OriginalStructure, SessionImport, WorkingStructure } from './types/schema';
 import { chunkDocument } from './lib/chunking';
 import { embedBatch } from './lib/embeddings';
+import { clearPersistedWorkspace, loadPersistedWorkspace, savePersistedWorkspace } from './lib/storage';
 import magnetismPreview from '../tests/magnetism-output-insights.json';
 import './styles/global.css';
 
@@ -24,7 +25,7 @@ interface UploaderData {
   sessionName: string;
   files: { id: string; name: string; type: string; size: number; content?: string }[];
   importedSessions: SessionImport[];
-  isTest?: boolean; // Dev test mode - skip AI, simulate loading
+  isTest?: boolean; // Demo session
 }
 
 interface ProcessingState {
@@ -38,7 +39,7 @@ interface ProcessingState {
 
 const DEMO_STRUCTURE: OriginalStructure = {
   ...magnetismPreview,
-  sessionName: 'Magnetism Insights Demo',
+  sessionName: 'Magnetism',
   topics: magnetismPreview.topics.map((topic) => ({
     ...topic,
     subtopics: topic.subtopics.map((subtopic) => ({
@@ -49,11 +50,39 @@ const DEMO_STRUCTURE: OriginalStructure = {
 };
 
 function App() {
+  const [hydrated, setHydrated] = useState(false);
   const [phase, setPhase] = useState<AppPhase>('boot');
   const [processingState, setProcessingState] = useState<ProcessingState | null>(null);
   const [resultStructure, setResultStructure] = useState<OriginalStructure | null>(null);
   const [resultChunkStore, setResultChunkStore] = useState<ChunkStore>({ chunks: [] });
+  const [initialWorkingStructure, setInitialWorkingStructure] = useState<WorkingStructure | undefined>(undefined);
+  const [initialExchanges, setInitialExchanges] = useState<Exchange[]>([]);
+  const [initialActiveExchangeId, setInitialActiveExchangeId] = useState<string | null>(null);
+  const [workspaceKey, setWorkspaceKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void loadPersistedWorkspace().then((saved) => {
+      if (!active) return;
+      if (saved) {
+        setResultStructure(saved.originalStructure);
+        setResultChunkStore(saved.chunkStore);
+        setInitialWorkingStructure(saved.workingStructure);
+        setInitialExchanges(saved.exchanges ?? []);
+        setInitialActiveExchangeId(saved.activeExchangeId ?? null);
+        setProcessingState({
+          sessionName: saved.sessionName,
+          isDemo: saved.isDemo,
+          isComplete: true,
+        });
+        setWorkspaceKey((key) => key + 1);
+        setPhase('dashboard');
+      }
+      setHydrated(true);
+    });
+    return () => { active = false; };
+  }, []);
 
   const buildChunkStore = async (files: UploaderData['files']): Promise<ChunkStore> => {
     const textChunks = files.flatMap((file) => file.content
@@ -245,8 +274,12 @@ function App() {
         result = await processNewFiles(data.sessionName, data.files);
       }
 
+      setInitialWorkingStructure(undefined);
+      setInitialExchanges([]);
+      setInitialActiveExchangeId(null);
       setResultChunkStore(result.chunkStore);
       setResultStructure(result.structure);
+      setWorkspaceKey((key) => key + 1);
       setProcessingState((previous) => previous ? { ...previous, isComplete: true } : previous);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to process';
@@ -260,8 +293,12 @@ function App() {
     if (phase !== 'loading' || !processingState?.isDemo || processingState.isComplete) return;
 
     const timeout = setTimeout(() => {
+      setInitialWorkingStructure(undefined);
+      setInitialExchanges([]);
+      setInitialActiveExchangeId(null);
       setResultChunkStore({ chunks: [] });
       setResultStructure(DEMO_STRUCTURE);
+      setWorkspaceKey((key) => key + 1);
       setProcessingState((previous) => previous ? { ...previous, isComplete: true } : previous);
     }, DEMO_LOADING_DURATION_MS);
 
@@ -280,6 +317,48 @@ function App() {
   const handleLoadingComplete = useCallback(() => {
     setPhase('dashboard');
   }, []);
+
+  const handleWorkspaceChange = useCallback((
+    workingStructure: WorkingStructure,
+    exchanges: Exchange[],
+    activeExchangeId: string | null,
+  ) => {
+    if (!resultStructure) return;
+    void savePersistedWorkspace({
+      version: 1,
+      sessionName: resultStructure.sessionName,
+      originalStructure: resultStructure,
+      workingStructure,
+      chunkStore: resultChunkStore,
+      isDemo: Boolean(processingState?.isDemo),
+      exchanges,
+      activeExchangeId,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [processingState?.isDemo, resultChunkStore, resultStructure]);
+
+  const handleNewSession = useCallback(() => {
+    void clearPersistedWorkspace();
+    setError(null);
+    setResultStructure(null);
+    setResultChunkStore({ chunks: [] });
+    setInitialWorkingStructure(undefined);
+    setInitialExchanges([]);
+    setInitialActiveExchangeId(null);
+    setProcessingState(null);
+    setPhase('upload');
+  }, []);
+
+  if (!hydrated) {
+    return (
+      <div className="app" data-theme="dark">
+        <header className="navbar">
+          <span className="navbar__title">NodeWeave</span>
+          <span className="navbar__mascot">{'/ᐠ｡ꞈ｡ᐟ\\'}</span>
+        </header>
+      </div>
+    );
+  }
 
   /* ---- Render ---- */
 
@@ -320,10 +399,16 @@ function App() {
       {/* ---- Phase: Dashboard ---- */}
       {phase === 'dashboard' && resultStructure && (
         <Dashboard
+          key={workspaceKey}
           sessionName={resultStructure.sessionName}
           structure={resultStructure}
           chunkStore={resultChunkStore}
           isDemo={Boolean(processingState?.isDemo)}
+          initialWorkingStructure={initialWorkingStructure}
+          initialExchanges={initialExchanges}
+          initialActiveExchangeId={initialActiveExchangeId}
+          onWorkspaceChange={handleWorkspaceChange}
+          onNewSession={handleNewSession}
         />
       )}
     </div>

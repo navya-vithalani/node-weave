@@ -1152,3 +1152,31 @@ transform:translateY(-1px);
 }
 
 }
+
+.boot-welcome-pulsate{
+animation:welcomePopIn .35s cubic-bezier(.22,.9,.2,1), welcomePulsate 2.8s ease-in-out .35s infinite;
+}
+
+@keyframes welcomePopIn{
+from{
+opacity:0;
+transform:scale(.96);
+}
+to{
+opacity:1;
+transform:scale(1);
+}
+}
+
+@keyframes welcomePulsate{
+0%,100%{
+opacity:1;
+transform:scale(1);
+text-shadow:0 0 18px rgba(var(--accent-r), var(--accent-g), var(--accent-b),.14);
+}
+50%{
+opacity:.78;
+transform:scale(1.012);
+text-shadow:0 0 28px rgba(var(--accent-r), var(--accent-g), var(--accent-b),.32);
+}
+}

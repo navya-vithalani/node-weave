@@ -123,3 +123,30 @@ export interface ChatResponse {
     isStructural: boolean | null
   }
 }
+
+export type IntentTag = 'doubt' | 'connect' | 'edit' | 'other'
+
+export interface ExchangeTurn {
+  id: string
+  prompt: string
+  answer: string
+  sourceIds: string[]
+  chunkIds: string[]
+  asciiDrawing: string | null
+  insightText: string | null
+  insightHandled?: boolean
+  insightStatus?: string
+  lookupMode?: boolean
+  showVerificationWarning?: boolean
+  warning?: string
+}
+
+export interface Exchange {
+  id: string
+  title: string
+  intent: IntentTag
+  autoClassified: boolean
+  createdAt: string
+  updatedAt: string
+  turns: ExchangeTurn[]
+}
